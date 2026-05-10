@@ -17,6 +17,10 @@ The dashboard is designed for the management team of a fictional esports organiz
 3. **Hero Popularity Treemap** — Shows hero pick distribution grouped by primary attribute
 4. **Win Rate Spread by Attribute (Box Plot)** — Reveals performance variance across Strength, Agility, and Intelligence heroes
 
+## Live Demo
+
+Check out the deployed version: https://dota2dashboard.netlify.app/
+
 ## Project Structure
 
 ```
