@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dota 2 Performance Dashboard</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background-color: #0e1117;
+      color: #c9d1d9;
+      padding: 30px;
+    }
+    .container { max-width: 1400px; margin: 0 auto; }
+    h1 { color: #58a6ff; margin-bottom: 2px; font-size: 2rem; }
+    .subtitle { color: #8b949e; font-size: 14px; margin-top: 0; margin-bottom: 20px; }
+    .filters { display: flex; gap: 20px; margin-bottom: 25px; flex-wrap: wrap; }
+    .filter-group label {
+      font-weight: bold; font-size: 13px; display: block; margin-bottom: 4px;
+    }
+    select {
+      background: #161b22; color: #c9d1d9;
+      border: 1px solid #30363d; border-radius: 4px;
+      padding: 6px 12px; font-size: 14px; cursor: pointer; width: 200px;
+    }
+    select:focus { outline: 1px solid #58a6ff; }
+    .row { display: flex; gap: 15px; margin-bottom: 15px; flex-wrap: wrap; }
+    .card {
+      background: #161b22; border-radius: 8px;
+      padding: 20px; flex: 1; min-width: 300px;
+    }
+    .card h3 { color: #58a6ff; font-size: 15px; margin-bottom: 6px; }
+    .card p {
+      color: #8b949e; font-size: 12px;
+      line-height: 1.5; margin-bottom: 10px;
+    }
+    #loading {
+      display: flex; align-items: center; justify-content: center;
+      height: 60vh; font-size: 18px; color: #58a6ff;
+    }
+    #app { display: none; }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading data&hellip;</div>
+
+  <div id="app" class="container">
+    <h1>Dota 2 Performance Dashboard</h1>
+    <p class="subtitle">Esports Management Analytics &middot; Kaggle Dataset &middot; Plotly.js</p>
+
+    <div class="filters">
+      <div class="filter-group">
+        <label for="role-filter">Primary Role</label>
+        <select id="role-filter"><option value="All">All Roles</option></select>
+      </div>
+      <div class="filter-group">
+        <label for="attr-filter">Attribute</label>
+        <select id="attr-filter">
+          <option value="All">All Attributes</option>
+          <option value="str">Strength</option>
+          <option value="agi">Agility</option>
+          <option value="int">Intelligence</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h3>1 &middot; Hero Win Rate vs KDA</h3>
+        <p>Heroes with higher KDA generally have higher win rates, but the correlation is not perfect &mdash;
+          some heroes like supports win through utility and teamfight impact rather than raw kill/death
+          stats. Bubble size represents how many players picked each hero.</p>
+        <div id="scatter-wr-kda"></div>
+      </div>
+      <div class="card">
+        <h3>2 &middot; Avg KDA &amp; Win Rate by Role</h3>
+        <p>Carry-type roles dominate in KDA, but Support and Initiator roles maintain competitive win
+          rates despite lower individual stats &mdash; showing that team contribution matters more than
+          personal scorelines for winning games.</p>
+        <div id="bar-role-stats"></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h3>3 &middot; Hero Popularity Treemap</h3>
+        <p>Agility and Strength heroes are the most popular picks across all players. Within each
+          attribute, a few fan-favorite heroes account for a disproportionate share of total games &mdash;
+          useful for coaches prioritizing which hero pools to develop.</p>
+        <div id="treemap-picks"></div>
+      </div>
+      <div class="card">
+        <h3>4 &middot; Win Rate Spread by Attribute</h3>
+        <p>All three attribute types center around a ~56% median win rate in this dataset (above 50%
+          due to sampling bias toward experienced players). Agility heroes show the widest variance,
+          meaning their performance is the most player-dependent &mdash; high skill ceiling but also
+          high risk.</p>
+        <div id="box-wr-attr"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const HERO_NAMES = {
+      1:"Anti-Mage",2:"Axe",3:"Bane",4:"Bloodseeker",5:"Crystal Maiden",6:"Drow Ranger",
+      7:"Earthshaker",8:"Juggernaut",9:"Mirana",10:"Morphling",11:"Shadow Fiend",
+      12:"Phantom Lancer",13:"Puck",14:"Pudge",15:"Razor",16:"Sand King",17:"Storm Spirit",
+      18:"Sven",19:"Tiny",20:"Vengeful Spirit",21:"Windranger",22:"Zeus",23:"Kunkka",
+      24:"Lina",25:"Lion",26:"Shadow Shaman",27:"Slardar",28:"Tidehunter",29:"Witch Doctor",
+      30:"Lich",31:"Riki",32:"Enigma",33:"Tinker",34:"Sniper",35:"Necrophos",36:"Warlock",
+      37:"Beastmaster",38:"Queen of Pain",39:"Venomancer",40:"Faceless Void",41:"Skeleton King",
+      42:"Death Prophet",43:"Phantom Assassin",44:"Pugna",45:"Templar Assassin",46:"Viper",
+      47:"Luna",48:"Dragon Knight",49:"Dazzle",50:"Clockwerk",51:"Leshrac",52:"Nature's Prophet",
+      53:"Lifestealer",54:"Dark Seer",55:"Clinkz",56:"Omniknight",57:"Enchantress",
+      58:"Huskar",59:"Night Stalker",60:"Broodmother",61:"Bounty Hunter",62:"Weaver",
+      63:"Jakiro",64:"Batrider",65:"Chen",66:"Spectre",67:"Ancient Apparition",
+      68:"Doom",69:"Ursa",70:"Spirit Breaker",71:"Gyrocopter",72:"Alchemist",
+      73:"Invoker",74:"Silencer",75:"Outworld Destroyer",76:"Lycan",77:"Brewmaster",
+      78:"Shadow Demon",79:"Lone Druid",80:"Chaos Knight",81:"Meepo",82:"Treant Protector",
+      83:"Ogre Magi",84:"Undying",85:"Rubick",86:"Disruptor",87:"Nyx Assassin",
+      88:"Naga Siren",89:"Keeper of the Light",90:"Io",91:"Visage",92:"Slark",
+      93:"Medusa",94:"Troll Warlord",95:"Centaur Warrunner",96:"Magnus",97:"Timbersaw",
+      98:"Bristleback",99:"Tusk",100:"Skywrath Mage",101:"Abaddon",102:"Elder Titan",
+      103:"Legion Commander",104:"Techies",105:"Ember Spirit",106:"Earth Spirit",
+      107:"Underlord",108:"Terrorblade",109:"Phoenix",110:"Oracle",111:"Winter Wyvern",
+      112:"Arc Warden",113:"Monkey King",114:"Dark Willow",115:"Pangolier",
+      116:"Grimstroke",117:"Hoodwink",118:"Void Spirit",119:"Snapfire",120:"Mars"
+    };
+
+    const ATTR_LABELS = { str: "Strength", agi: "Agility", "int": "Intelligence" };
+
+    const LAYOUT_BASE = {
+      paper_bgcolor: "#161b22",
+      plot_bgcolor: "#161b22",
+      margin: { l: 40, r: 20, t: 30, b: 40 },
+      height: 370,
+      font: { size: 11, color: "#c9d1d9" },
+    };
+
+    const COLOR_SET = ["#66c2a5","#fc8d62","#8da0cb","#e78ac3","#a6d854","#ffd92f","#e5c494"];
+    const ATTR_COLORS = { Strength: "#f47068", Agility: "#66d9a0", Intelligence: "#79c0ff" };
+
+    let globalDF = [];
+
+    function parseCsv(url) {
+      return new Promise((resolve, reject) => {
+        Papa.parse(url, {
+          download: true, header: true, dynamicTyping: true,
+          complete: r => resolve(r.data.filter(row => row && row.hero_id)),
+          error: reject,
+        });
+      });
+    }
+
+    function mean(arr) {
+      return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    }
+
+    function groupBy(arr, keys) {
+      const map = new Map();
+      arr.forEach(row => {
+        const key = keys.map(k => row[k]).join("\x00");
+        if (!map.has(key)) {
+          map.set(key, { ...Object.fromEntries(keys.map(k => [k, row[k]])), _rows: [] });
+        }
+        map.get(key)._rows.push(row);
+      });
+      return Array.from(map.values());
+    }
+
+    async function loadData() {
+      const [train1, train9, test9, heroRaw] = await Promise.all([
+        parseCsv("/data/train1.csv"),
+        parseCsv("/data/train9.csv"),
+        parseCsv("/data/test9.csv"),
+        parseCsv("/data/hero_data.csv"),
+      ]);
+
+      const heroLookup = {};
+      heroRaw.forEach(h => {
+        heroLookup[h.hero_id] = {
+          hero_name: HERO_NAMES[h.hero_id] || String(h.hero_id),
+          primary_attr: h.primary_attr,
+          attack_type: h.attack_type,
+          primary_role: (h.roles || "").split(":")[0],
+          base_strength: h.base_strength,
+          base_agility: h.base_agility,
+          base_intelligence: h.base_intelligence,
+          move_speed: h.move_speed,
+          attack_range: h.attack_range,
+        };
+      });
+
+      const df = [];
+      [...train1, ...train9, ...test9].forEach(row => {
+        const kda = (row.kda_ratio || 0) / 1000;
+        const win_rate = row.num_wins / row.num_games;
+        if (kda > 15 || row.num_games < 5) return;
+        const hero = heroLookup[row.hero_id] || {};
+        df.push({
+          ...row, kda_ratio: kda, win_rate, ...hero,
+          attribute: ATTR_LABELS[hero.primary_attr] || hero.primary_attr,
+        });
+      });
+
+      return df;
+    }
+
+    function updateCharts() {
+      const role = document.getElementById("role-filter").value;
+      const attr = document.getElementById("attr-filter").value;
+
+      let data = globalDF;
+      if (role !== "All") data = data.filter(r => r.primary_role === role);
+      if (attr !== "All") data = data.filter(r => r.primary_attr === attr);
+
+      // ── Chart 1: Scatter Win Rate vs KDA ──────────────────────────────────
+      const heroGroups = groupBy(data, ["hero_name", "primary_role"]);
+      const roleSet = [...new Set(heroGroups.map(g => g.primary_role))].sort();
+
+      const traces1 = roleSet.map((r, i) => {
+        const grp = heroGroups.filter(g => g.primary_role === r);
+        return {
+          type: "scatter", mode: "markers", name: r,
+          x: grp.map(g => mean(g._rows.map(r => r.kda_ratio))),
+          y: grp.map(g => mean(g._rows.map(r => r.win_rate))),
+          text: grp.map(g => g.hero_name),
+          hovertemplate: "<b>%{text}</b><br>Avg KDA: %{x:.2f}<br>Win Rate: %{y:.1%}<extra></extra>",
+          marker: {
+            size: grp.map(g => Math.sqrt(g._rows.length) * 2.5 + 6),
+            color: COLOR_SET[i % COLOR_SET.length], opacity: 0.8,
+          },
+        };
+      });
+
+      Plotly.react("scatter-wr-kda", traces1, {
+        ...LAYOUT_BASE, template: "plotly_dark",
+        xaxis: { title: "Avg KDA" },
+        yaxis: { title: "Avg Win Rate", tickformat: ".0%" },
+        legend: { orientation: "h", y: -0.2 },
+      });
+
+      // ── Chart 2: Grouped horizontal bar by role ────────────────────────────
+      const roleGroups = groupBy(data, ["primary_role"])
+        .map(g => ({
+          role: g.primary_role,
+          avg_kda: mean(g._rows.map(r => r.kda_ratio)),
+          avg_wr: mean(g._rows.map(r => r.win_rate)),
+        }))
+        .sort((a, b) => a.avg_kda - b.avg_kda);
+
+      Plotly.react("bar-role-stats", [
+        {
+          type: "bar", name: "Avg KDA", orientation: "h",
+          y: roleGroups.map(r => r.role),
+          x: roleGroups.map(r => r.avg_kda),
+          marker: { color: "#66d9a0" },
+        },
+        {
+          type: "bar", name: "Avg Win Rate", orientation: "h",
+          y: roleGroups.map(r => r.role),
+          x: roleGroups.map(r => r.avg_wr),
+          marker: { color: "#79c0ff" },
+        },
+      ], {
+        ...LAYOUT_BASE, template: "plotly_dark", barmode: "group",
+        xaxis: { title: "Value" }, yaxis: { title: "" },
+        legend: { orientation: "h", y: -0.2 },
+      });
+
+      // ── Chart 3: Treemap hero popularity ──────────────────────────────────
+      const heroAttrGroups = groupBy(data, ["attribute", "hero_name"])
+        .map(g => ({
+          attr: g.attribute, hero: g.hero_name,
+          total_games: g._rows.reduce((s, r) => s + r.num_games, 0),
+          avg_wr: mean(g._rows.map(r => r.win_rate)),
+        }))
+        .filter(g => g.attr && g.hero);
+
+      const attrTotals = {};
+      heroAttrGroups.forEach(g => { attrTotals[g.attr] = (attrTotals[g.attr] || 0) + g.total_games; });
+      const attrKeys = Object.keys(attrTotals);
+
+      Plotly.react("treemap-picks", [{
+        type: "treemap",
+        ids: ["root", ...attrKeys.map(a => "a_" + a), ...heroAttrGroups.map(g => "h_" + g.hero)],
+        labels: ["All", ...attrKeys, ...heroAttrGroups.map(g => g.hero)],
+        parents: ["", ...attrKeys.map(() => "root"), ...heroAttrGroups.map(g => "a_" + g.attr)],
+        values: [0, ...attrKeys.map(a => attrTotals[a]), ...heroAttrGroups.map(g => g.total_games)],
+        marker: {
+          colors: [0.55, ...attrKeys.map(() => 0.55), ...heroAttrGroups.map(g => g.avg_wr)],
+          colorscale: "RdYlGn", cmid: 0.55, showscale: true,
+        },
+        hovertemplate: "<b>%{label}</b><br>Games: %{value:,}<extra></extra>",
+      }], {
+        paper_bgcolor: "#161b22",
+        margin: { l: 10, r: 10, t: 30, b: 10 }, height: 370,
+        font: { size: 11, color: "#c9d1d9" },
+      });
+
+      // ── Chart 4: Box plot Win Rate by Attribute ────────────────────────────
+      const attrList = [...new Set(data.map(r => r.attribute).filter(Boolean))].sort();
+
+      Plotly.react("box-wr-attr", attrList.map(attr => ({
+        type: "box", name: attr, boxpoints: "outliers",
+        y: data.filter(r => r.attribute === attr).map(r => r.win_rate),
+        marker: { color: ATTR_COLORS[attr] || "#58a6ff" },
+      })), {
+        ...LAYOUT_BASE, template: "plotly_dark", showlegend: false,
+        xaxis: { title: "Primary Attribute" },
+        yaxis: { title: "Win Rate", tickformat: ".0%" },
+      });
+    }
+
+    async function init() {
+      try {
+        globalDF = await loadData();
+
+        const roles = [...new Set(globalDF.map(r => r.primary_role).filter(Boolean))].sort();
+        const roleSelect = document.getElementById("role-filter");
+        roles.forEach(r => {
+          const opt = document.createElement("option");
+          opt.value = r; opt.textContent = r;
+          roleSelect.appendChild(opt);
+        });
+
+        document.getElementById("role-filter").addEventListener("change", updateCharts);
+        document.getElementById("attr-filter").addEventListener("change", updateCharts);
+
+        document.getElementById("loading").style.display = "none";
+        document.getElementById("app").style.display = "block";
+        updateCharts();
+      } catch (err) {
+        document.getElementById("loading").textContent = "Error loading data: " + err.message;
+        console.error(err);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
